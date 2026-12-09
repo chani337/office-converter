@@ -755,12 +755,7 @@ class App:
         height = min(T.px(860), self.root.winfo_screenheight() - 80)
         self.root.geometry(f'{width}x{height}')
         self.root.minsize(min(T.px(1000), width), min(T.px(660), height))
-        icon = APP / 'icon.png'
-        if icon.is_file():
-            try:
-                self.root.iconphoto(True, tk.PhotoImage(file=str(icon)))
-            except tk.TclError:
-                pass
+        self._set_icon()
         self.settings = dict(self.DEFAULTS)
         try:
             self.settings.update(json.loads(SETTINGS.read_text(encoding='utf-8')))
@@ -1161,6 +1156,22 @@ class App:
                                    f"자동 적용에 실패했어요.\n{payload}\n\n릴리즈 페이지를 열어 직접 내려받아 주세요.",
                                    parent=self.root)
             self.open_file(self.update_info['page'])
+
+    def _set_icon(self):
+        """창·작업표시줄 아이콘. Windows는 여러 크기가 든 .ico를 써야 작업표시줄에 파이썬 대신 보인다."""
+        ico, png = APP / 'icon.ico', APP / 'icon.png'
+        if engines.IS_WINDOWS and ico.is_file():
+            try:
+                self.root.iconbitmap(default=str(ico))
+                return
+            except tk.TclError:
+                pass
+        if png.is_file():
+            try:
+                self._icon_image = tk.PhotoImage(file=str(png))
+                self.root.iconphoto(True, self._icon_image)
+            except tk.TclError:
+                pass
 
     def run(self):
         self.root.mainloop()
