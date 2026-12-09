@@ -1187,20 +1187,47 @@ class App:
             self.open_file(self.update_info['page'])
 
     def _set_icon(self):
-        """창·작업표시줄 아이콘. Windows는 여러 크기가 든 .ico를 써야 작업표시줄에 파이썬 대신 보인다."""
+        """창·작업표시줄 아이콘.
+
+        Windows 작업표시줄은 창의 '큰 아이콘'을 쓰는데 Tk가 이를 확실히 바꿔 주지 않아
+        파이썬 아이콘이 남는다. 그래서 Tk 설정과 별도로, 창이 뜬 뒤 Windows에 큰·작은
+        아이콘을 직접 지정한다(WM_SETICON).
+        """
         ico, png = APP / 'icon.ico', APP / 'icon.png'
-        if engines.IS_WINDOWS and ico.is_file():
-            try:
-                self.root.iconbitmap(default=str(ico))
-                return
-            except tk.TclError:
-                pass
         if png.is_file():
             try:
                 self._icon_image = tk.PhotoImage(file=str(png))
                 self.root.iconphoto(True, self._icon_image)
             except tk.TclError:
                 pass
+        if engines.IS_WINDOWS and ico.is_file():
+            # Tk의 iconbitmap은 PNG가 섞인 .ico를 못 읽어 쓰지 않는다. Windows가 직접 읽게 한다.
+            self._win_icons = []
+            self.root.after_idle(lambda: self._set_win_icon(ico))
+            self.root.after(500, lambda: self._set_win_icon(ico))
+
+    def _set_win_icon(self, ico):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            user32.GetParent.restype = wintypes.HWND
+            user32.GetParent.argtypes = [wintypes.HWND]
+            user32.LoadImageW.restype = wintypes.HANDLE
+            user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                          ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            user32.SendMessageW.restype = ctypes.c_ssize_t
+            user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            frame = self.root.winfo_id()
+            hwnd = user32.GetParent(frame) or frame   # Tk 창을 감싼 실제 최상위 창
+            for which, metric in ((1, 11), (0, 49)):  # ICON_BIG/SM_CXICON, ICON_SMALL/SM_CXSMICON
+                size = user32.GetSystemMetrics(metric) or (32 if which else 16)
+                handle = user32.LoadImageW(None, str(ico), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+                if handle:
+                    self._win_icons.append(handle)   # 창이 있는 동안 해제하지 않는다
+                    user32.SendMessageW(hwnd, 0x80, which, handle)  # WM_SETICON
+        except Exception:
+            pass
 
     def run(self):
         self.root.mainloop()
