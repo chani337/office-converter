@@ -107,5 +107,19 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.controller.counts('pdf')['pages'], 2 + 4)
 
 
+    def test_photo_to_pdf_through_app(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('PIL 없음')
+        pic = self.picked / '여행' / '바다.jpg'
+        pic.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (1200, 800), (90, 140, 200)).save(pic)
+        items, skipped = self.controller.add([pic], 'pdf')
+        self.assertEqual(len(items), 1)
+        self.wait()
+        self.assertEqual(items[0].status, 'done')
+        self.assertTrue((self.spec.flat_dir / '바다.pdf').is_file())
+
 if __name__ == '__main__':
     unittest.main()

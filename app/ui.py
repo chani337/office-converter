@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox
 
 import engines
+import updater
 from engines import SPECS, Controller
 
 APP = Path(__file__).resolve().parent
@@ -247,6 +248,15 @@ def link(parent, text, command, size=12):
     return widget
 
 
+def link_white(parent, text, command, size=12):
+    widget = label(parent, text, size, 'bold', '#FFFFFF', cursor='hand2')
+    widget.configure(bg=parent.cget('bg'))
+    widget.bind('<Button-1>', lambda e: command())
+    widget.bind('<Enter>', lambda e: widget.configure(fg='#EFECFC'))
+    widget.bind('<Leave>', lambda e: widget.configure(fg='#FFFFFF'))
+    return widget
+
+
 def human_size(size):
     for unit in ('B', 'KB', 'MB', 'GB'):
         if size < 1024 or unit == 'GB':
@@ -286,8 +296,8 @@ class Scroll(tk.Frame):
 # ---------------------------------------------------------------- 화면
 class ConvertPage(tk.Frame):
     TEXT = {
-        'pdf': ('PDF로 바꾸기', '한글·Word·PowerPoint·Excel 문서를 PDF로 만들어요.',
-                'HWP · HWPX · DOC · DOCX · PPT · PPTX · XLS · XLSX · PDF',
+        'pdf': ('PDF로 바꾸기', '한글·Word·PowerPoint·Excel 문서와 사진을 PDF로 만들어요.',
+                'HWP · HWPX · DOC · DOCX · PPT · PPTX · XLS · XLSX · 사진(JPG·PNG 등) · PDF',
                 '변환한 PDF는 모두 [PDF만 모아보기] 폴더 한 곳에 모여요. 파일마다 폴더를 찾아 들어갈 필요가 없어요.'),
         'hwp': ('한글로 바꾸기', 'PDF를 편집할 수 있는 한글(.hwp) 문서로 되살려요.',
                 'PDF',
@@ -699,6 +709,22 @@ class SettingsPage(tk.Frame):
         Button(row, '프로그램 폴더 열기', lambda: self.app.open_folder(engines.ROOT), 'secondary', 12, icon='folder',
                height=30).pack(side='left', padx=(T.px(8), 0))
 
+        update = Card(self.content, pad=20)
+        update.pack(fill='x', pady=(T.px(14), 0))
+        label(update.body, '업데이트', 15, 'bold').pack(anchor='w')
+        label(update.body, f'현재 버전 {updater.current_version()}. 프로그램을 켤 때 새 버전이 있으면 알려 드려요.',
+              12, color=MUTED).pack(anchor='w', pady=(T.px(2), T.px(10)))
+        row = tk.Frame(update.body, bg=SURFACE)
+        row.pack(fill='x', pady=T.px(4))
+        label(row, '켤 때 자동으로 업데이트 확인', 13, 'bold').pack(side='left')
+        Toggle(row, self.app.settings.get('auto_update', True),
+               lambda v: self.app.set_option('auto_update', v)).pack(side='right')
+        row2 = tk.Frame(update.body, bg=SURFACE)
+        row2.pack(fill='x', pady=(T.px(10), 0))
+        Button(row2, '지금 업데이트 확인', self.app.manual_update_check, 'secondary', 12, icon='refresh',
+               height=30).pack(side='left')
+        link(row2, '릴리즈 페이지 열기  ', lambda: self.app.open_file(updater.RELEASES_PAGE)).pack(side='right')
+
         about = Card(self.content, pad=20)
         about.pack(fill='x', pady=(T.px(14), 0))
         label(about.body, '알아 두기', 15, 'bold').pack(anchor='w')
@@ -710,7 +736,8 @@ class SettingsPage(tk.Frame):
 
 # ---------------------------------------------------------------- 앱
 class App:
-    DEFAULTS = {'pdf_pages': True, 'pdf_jpg': True, 'dpi': 200, 'ocr': 'auto', 'lang': 'kor', 'page': 'pdf'}
+    DEFAULTS = {'pdf_pages': True, 'pdf_jpg': True, 'dpi': 200, 'ocr': 'auto', 'lang': 'kor',
+                'page': 'pdf', 'auto_update': True, 'skip_version': ''}
 
     def __init__(self):
         global T
@@ -749,6 +776,11 @@ class App:
         tk.Frame(self.root, bg=BORDER, width=1).pack(side='left', fill='y')
         self.main = tk.Frame(self.root, bg=BG, padx=T.px(28), pady=T.px(24))
         self.main.pack(side='left', fill='both', expand=True)
+        # 업데이트 안내 띠. 평소에는 비어서 높이가 0이고, 새 버전이 있으면 내용을 채운다.
+        self.banner_host = tk.Frame(self.main, bg=BG)
+        self.banner_host.pack(side='top', fill='x')
+        self.update_info = None
+        self.updating = False
 
         brand = tk.Frame(self.sidebar, bg=SURFACE, padx=T.px(20), pady=T.px(22))
         brand.pack(fill='x')
@@ -783,6 +815,8 @@ class App:
         self.root.protocol('WM_DELETE_WINDOW', self.close)
         self.root.after(300, self.tick)
         self.root.after(200, self.check_watch)
+        if self.settings.get('auto_update', True):
+            self.root.after(1200, self.start_update_check)
 
     # --- 사이드바
     def _section(self, text):
@@ -990,6 +1024,143 @@ class App:
         for key in busy:
             self.controller.stop(key)
         self.root.destroy()
+
+    # --- 자동 업데이트
+    def start_update_check(self):
+        import threading
+        self._update_found = None
+        def work():
+            try:
+                self._update_found = updater.check(timeout=6) or False
+            except Exception:
+                self._update_found = False
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(600, self._poll_update_check)
+
+    def _poll_update_check(self):
+        if self._update_found is None:
+            return self.root.after(600, self._poll_update_check)
+        info = self._update_found
+        if info and info.get('version') and info['version'] != self.settings.get('skip_version'):
+            self.update_info = info
+            self.show_update_banner(info)
+
+    def manual_update_check(self):
+        """설정에서 직접 '지금 확인'을 눌렀을 때. 결과를 반드시 알려 준다."""
+        self.toast('업데이트 확인 중…')
+        import threading
+        self._manual_found = None
+        def work():
+            try:
+                self._manual_found = updater.check(timeout=8) or False
+            except Exception:
+                self._manual_found = False
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(500, self._poll_manual_check)
+
+    def _poll_manual_check(self):
+        if getattr(self, '_manual_found', None) is None:
+            return self.root.after(500, self._poll_manual_check)
+        info = self._manual_found
+        if info and info.get('version'):
+            self.update_info = info
+            self.settings['skip_version'] = ''
+            self.save_settings()
+            self.show_update_banner(info)
+            self.toast(f"새 버전 {info['version']}이 있어요.")
+        else:
+            self.toast(f'이미 최신 버전이에요. (현재 {updater.current_version()})')
+
+    def _clear_banner(self):
+        for child in self.banner_host.winfo_children():
+            child.destroy()
+
+    def show_update_banner(self, info):
+        self._clear_banner()
+        card = Card(self.banner_host, pad=0, color=ACCENT, border=ACCENT)
+        card.pack(fill='x', pady=(0, T.px(14)))
+        row = tk.Frame(card.body, bg=ACCENT, padx=T.px(18), pady=T.px(14))
+        row.pack(fill='x')
+        text = tk.Frame(row, bg=ACCENT)
+        text.pack(side='left', fill='x', expand=True)
+        head = tk.Frame(text, bg=ACCENT)
+        head.pack(anchor='w')
+        tk.Label(head, text=T.icon('refresh') + '  새 버전이 나왔어요', font=T.font(15, 'bold', icon=False),
+                 bg=ACCENT, fg='#FFFFFF').pack(side='left')
+        tk.Label(text, text=f"{info.get('name') or info['version']}  ·  지금 {updater.current_version()} → {info['version']}",
+                 font=T.font(12), bg=ACCENT, fg='#EFECFC').pack(anchor='w', pady=(T.px(3), 0))
+        buttons = tk.Frame(row, bg=ACCENT)
+        buttons.pack(side='right')
+        if (info.get('notes') or '').strip():
+            link_white(buttons, '변경 내용', lambda: self.show_update_notes(info)).pack(side='left', padx=(0, T.px(12)))
+        Button(buttons, '나중에', self.dismiss_update, 'soft', 12, height=34).pack(side='left')
+        Button(buttons, '지금 업데이트', self.do_update, 'secondary', 13, height=34, padx=16).pack(
+            side='left', padx=(T.px(8), 0))
+
+    def dismiss_update(self):
+        if self.update_info:
+            self.settings['skip_version'] = self.update_info['version']
+            self.save_settings()
+        self._clear_banner()
+
+    def show_update_notes(self, info):
+        messagebox.showinfo(f"{info['version']} 변경 내용",
+                            (info.get('notes') or '자세한 내용은 릴리즈 페이지를 확인하세요.')[:4000],
+                            parent=self.root)
+
+    def do_update(self):
+        if self.updating or not self.update_info:
+            return
+        self.updating = True
+        self._clear_banner()
+        card = Card(self.banner_host, pad=0, color=ACCENT, border=ACCENT)
+        card.pack(fill='x', pady=(0, T.px(14)))
+        row = tk.Frame(card.body, bg=ACCENT, padx=T.px(18), pady=T.px(14))
+        row.pack(fill='x')
+        self._progress_label = tk.Label(row, text='업데이트 내려받는 중…', font=T.font(13, 'bold'),
+                                        bg=ACCENT, fg='#FFFFFF')
+        self._progress_label.pack(side='left')
+        self._progress = None
+        self._update_done = None
+        import threading
+        def work():
+            try:
+                def on_progress(got, total):
+                    self._progress = (got, total)
+                proc = updater.download_and_apply(self.update_info, progress=on_progress, pid=os.getpid())
+                self._update_done = ('ok', proc)
+            except Exception as exc:
+                self._update_done = ('fail', str(exc))
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(300, self._poll_update_apply)
+
+    def _poll_update_apply(self):
+        if self._progress and getattr(self, '_progress_label', None):
+            got, total = self._progress
+            if total:
+                self._progress_label.configure(text=f'업데이트 내려받는 중…  {got * 100 // total}%')
+        if self._update_done is None:
+            return self.root.after(300, self._poll_update_apply)
+        kind, payload = self._update_done
+        if kind == 'ok':
+            if engines.IS_WINDOWS:
+                # 적용기가 프로그램 종료를 기다렸다가 덮어쓰고 다시 실행한다.
+                self._progress_label.configure(text='적용하고 다시 시작할게요…')
+                for key in ('pdf', 'hwp'):
+                    if self.controller.busy(key):
+                        self.controller.stop(key)
+                self.root.after(700, self.root.destroy)
+            else:
+                self.updating = False
+                self._clear_banner()
+                self.toast('업데이트를 적용했어요. 프로그램을 다시 시작하세요.')
+        else:
+            self.updating = False
+            self._clear_banner()
+            messagebox.showwarning('자동 업데이트 실패',
+                                   f"자동 적용에 실패했어요.\n{payload}\n\n릴리즈 페이지를 열어 직접 내려받아 주세요.",
+                                   parent=self.root)
+            self.open_file(self.update_info['page'])
 
     def run(self):
         self.root.mainloop()

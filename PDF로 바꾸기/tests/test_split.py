@@ -226,7 +226,8 @@ class BackgroundTests(unittest.TestCase):
 class OfficeTests(unittest.TestCase):
     def test_all_original_formats_detected(self):
         formats={'.hwp','.hwpx','.doc','.docx','.rtf','.odt','.ppt','.pptx','.xls','.xlsx','.pdf'}
-        self.assertEqual(converter.SUPPORTED_EXTS,formats)
+        images={'.jpg','.jpeg','.png','.bmp','.gif','.tif','.tiff'}
+        self.assertEqual(converter.SUPPORTED_EXTS,formats|images)
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             for ext in formats:(root/('문서'+ext.upper())).write_bytes(b'x')
