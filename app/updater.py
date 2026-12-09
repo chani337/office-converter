@@ -48,7 +48,27 @@ def parse_version(tag):
 
 
 def is_newer(latest, current):
-    return parse_version(latest) > parse_version(current)
+    a, b = parse_version(latest), parse_version(current)
+    size = max(len(a), len(b))
+    a += (0,) * (size - len(a))   # 1.2 와 1.2.0 을 같게 본다
+    b += (0,) * (size - len(b))
+    return a > b
+
+
+def clean_tag(tag):
+    """'v1.1.1' 같은 태그에서 version.txt에 쓸 '1.1.1' 꼴을 뽑는다."""
+    return re.sub(r'^[vV]\s*', '', (tag or '').strip())
+
+
+def stamp_version(root, version):
+    """업데이트로 받은 릴리즈 태그를 version.txt에 확정 기록해 같은 버전 재알림을 막는다."""
+    tag = clean_tag(version)
+    if not tag:
+        return
+    try:
+        (Path(root) / 'app' / 'version.txt').write_text(tag + '\n', encoding='utf-8')
+    except OSError:
+        pass
 
 
 def check(timeout=6):
@@ -161,7 +181,7 @@ def _venv_pythonw(root):
     return None
 
 
-def apply(staged, pid=None, relaunch=True):
+def apply(staged, pid=None, relaunch=True, version=None):
     """프로그램을 덮어쓴다. Windows에서는 프로그램이 닫힌 뒤 적용하도록 별도 프로세스를 띄운다.
 
     Windows에서는 호출한 프로그램이 곧바로 종료되어야 한다(적용기가 종료를 기다린다).
@@ -170,11 +190,14 @@ def apply(staged, pid=None, relaunch=True):
     staged, root = Path(staged), ROOT
     if not IS_WINDOWS:
         merge_over(staged, root)
+        stamp_version(root, version)
         return None
     runner = Path(tempfile.mkdtemp(prefix='oc-update-')) / 'apply.py'
     shutil.copy2(__file__, runner)
     command = [sys.executable, str(runner), '--run-update',
                '--pid', str(pid or os.getpid()), '--staged', str(staged), '--root', str(root)]
+    if version:
+        command += ['--version', str(version)]
     if not relaunch:
         command.append('--no-relaunch')
     return subprocess.Popen(command, cwd=str(root), stdin=subprocess.DEVNULL,
@@ -191,6 +214,7 @@ def _run_update(args):
     log = Path(args.root) / 'app' / '업데이트기록.log'
     try:
         merge_over(Path(args.staged), Path(args.root))
+        stamp_version(Path(args.root), args.version)
         ok = True
         message = time.strftime('%Y-%m-%d %H:%M:%S ') + '업데이트 적용 완료'
     except Exception as exc:
@@ -226,7 +250,7 @@ def download_and_apply(info, progress=None, pid=None, relaunch=True):
     zip_path = work / 'update.zip'
     download(info['zip'], zip_path, progress=progress)
     staged = stage(zip_path, work / 'unpacked')
-    return apply(staged, pid=pid, relaunch=relaunch)
+    return apply(staged, pid=pid, relaunch=relaunch, version=info.get('version'))
 
 
 def main():
@@ -235,6 +259,7 @@ def main():
     parser.add_argument('--pid', type=int, default=0)
     parser.add_argument('--staged', default='')
     parser.add_argument('--root', default=str(ROOT))
+    parser.add_argument('--version', default='')
     parser.add_argument('--no-relaunch', action='store_true')
     args = parser.parse_args()
     if args.run_update:
