@@ -54,9 +54,34 @@ ICONS = {  # (Segoe 아이콘, 대체 문자)
 }
 
 
+FONT_DIR = APP / 'fonts'
+
+
+def load_bundled_fonts():
+    """프로그램에 들어 있는 Pretendard를 설치 없이 이 프로그램 안에서만 쓰도록 등록한다(Windows)."""
+    if not engines.IS_WINDOWS or not FONT_DIR.is_dir():
+        return
+    import ctypes
+    for path in sorted(FONT_DIR.glob('*.ttf')):
+        try:
+            ctypes.windll.gdi32.AddFontResourceExW(str(path), 0x10, 0)  # FR_PRIVATE
+        except Exception:
+            pass
+
+
+def readable_size(size):
+    """작은 한글이 깨지지 않게: 11~12px는 13px로, 13~15px는 1px 키운다(크기 차이는 유지)."""
+    if size <= 12:
+        return 13
+    if size <= 15:
+        return size + 1
+    return size
+
+
 class Theme:
     def __init__(self, root):
         self.root = root
+        load_bundled_fonts()
         try:
             self.scale = max(1.0, root.winfo_fpixels('1i') / 96)
         except tk.TclError:
@@ -72,6 +97,8 @@ class Theme:
         return int(round(value * self.scale))
 
     def font(self, size, weight='normal', icon=False):
+        if not icon:
+            size = readable_size(size)
         key = (size, weight, icon)
         if key not in self.fonts:
             family = (self.icon_family or self.family) if icon else self.family
@@ -360,7 +387,9 @@ class ConvertPage(tk.Frame):
         buttons.pack(pady=(T.px(12), 0))
         Button(buttons, '파일 선택', self.pick_files, 'primary', icon='open').pack(side='left')
         Button(buttons, '폴더 선택', self.pick_folder, 'secondary').pack(side='left', padx=(T.px(8), 0))
-        label(drop.body, '지원 형식  ' + formats, 11, color=SUBTLE).pack(anchor='w', pady=(T.px(10), 0))
+        support = label(drop.body, '지원 형식  ' + formats, 11, color=SUBTLE, wraplength=T.px(520))
+        support.pack(fill='x', pady=(T.px(10), 0))
+        support.bind('<Configure>', lambda e: support.configure(wraplength=max(200, e.width - 4)))
 
         options = Card(middle, pad=18)
         options.grid(row=0, column=1, sticky='nsew', padx=(T.px(14), 0))
