@@ -19,6 +19,17 @@ class VersionTests(unittest.TestCase):
         self.assertFalse(updater.is_newer('v1.0.0', '1.1.0'))
         self.assertTrue(updater.is_newer('2024.3', '2024.2'))
 
+    def test_equal_length_padding(self):
+        # 1.2 와 1.2.0 은 같은 버전 → 서로 새롭지 않다
+        self.assertFalse(updater.is_newer('v1.2', '1.2.0'))
+        self.assertFalse(updater.is_newer('v1.2.0', '1.2'))
+        self.assertTrue(updater.is_newer('v1.2.1', '1.2'))
+
+    def test_clean_tag(self):
+        self.assertEqual(updater.clean_tag('v1.1.1'), '1.1.1')
+        self.assertEqual(updater.clean_tag('V 2.0'), '2.0')
+        self.assertEqual(updater.clean_tag('1.3.0'), '1.3.0')
+
     def test_current_version_file_exists(self):
         self.assertNotEqual(updater.current_version(), '0')
 
@@ -123,6 +134,26 @@ class StageApplyTests(unittest.TestCase):
                 result = updater.apply(staged)
             self.assertIsNone(result)
             self.assertEqual((install / 'app' / 'ui.py').read_text(), '# new ui\n')
+
+    def test_apply_stamps_release_tag_over_stale_version(self):
+        # 릴리즈 ZIP의 version.txt가 안 올라가 있어도 적용 후 설치 버전은 릴리즈 태그로 확정
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            install = tmp / 'install'; (install / 'app').mkdir(parents=True)
+            (install / 'app' / 'version.txt').write_text('1.1.0')
+            zp = tmp / 'r.zip'
+            self._make_release_zip(zp, '1.1.0')
+            staged = updater.stage(zp, tmp / 'out')
+            with patch.object(updater, 'ROOT', install), patch.object(updater, 'IS_WINDOWS', False):
+                updater.apply(staged, version='v1.2.0')
+            self.assertEqual((install / 'app' / 'version.txt').read_text().strip(), '1.2.0')
+
+    def test_stamp_version_ignores_blank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root / 'app').mkdir()
+            (root / 'app' / 'version.txt').write_text('1.1.0')
+            updater.stamp_version(root, '')
+            self.assertEqual((root / 'app' / 'version.txt').read_text(), '1.1.0')
 
 
 if __name__ == '__main__':
