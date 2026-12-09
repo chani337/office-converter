@@ -12,9 +12,11 @@ KINDS = {
     '.doc': 'word', '.docx': 'word', '.rtf': 'word', '.odt': 'word',
     '.ppt': 'powerpoint', '.pptx': 'powerpoint',
     '.xls': 'excel', '.xlsx': 'excel', '.pdf': 'pdf',
+    '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.bmp': 'image',
+    '.gif': 'image', '.tif': 'image', '.tiff': 'image',
 }
 SUPPORTED_EXTS = frozenset(KINDS)
-LABELS = {'hwp': '한글', 'word': 'Word', 'powerpoint': 'PowerPoint', 'excel': 'Excel'}
+LABELS = {'hwp': '한글', 'word': 'Word', 'powerpoint': 'PowerPoint', 'excel': 'Excel', 'image': '사진'}
 
 class ConversionError(RuntimeError):
     pass
@@ -133,6 +135,24 @@ def office_worker(src, dst, kind):
         pythoncom.CoUninitialize()
 
 
+def image_to_pdf(src, dst):
+    """사진 한 장(또는 여러 장 TIFF)을 PDF로. EXIF 회전은 PyMuPDF가 반영한다."""
+    import pymupdf
+    try:
+        with pymupdf.open(str(src)) as image:
+            if not image.page_count:
+                raise ConversionError('빈 이미지이거나 열 수 없는 사진입니다.')
+            pdf_bytes = image.convert_to_pdf()
+    except ConversionError:
+        raise
+    except Exception as exc:
+        raise ConversionError('사진을 PDF로 만들지 못했습니다. 파일이 손상되었거나 지원하지 않는 형식입니다. ' + str(exc)) from exc
+    with pymupdf.open('pdf', pdf_bytes) as out:
+        out.save(str(dst), garbage=4, deflate=True)
+    if not Path(dst).is_file() or not Path(dst).stat().st_size:
+        raise ConversionError('사진 PDF가 만들어지지 않았습니다.')
+
+
 def convert_worker(src, dst):
     kind = KINDS.get(src.suffix.lower())
     if kind == 'hwp':
@@ -166,6 +186,10 @@ class Converter:
         kind = KINDS.get(src.suffix.lower())
         if kind is None:
             raise ConversionError('지원하지 않는 형식입니다.')
+        # 사진은 한글/Office 없이 직접 PDF로 만든다. (EXIF 회전 반영)
+        if kind == 'image':
+            image_to_pdf(src, dst)
+            return str(dst)
         label = LABELS[kind]
         if not IS_WINDOWS:
             raise ConversionError(f'{label} 변환은 Windows + 데스크톱 {label} 설치가 필요합니다.')

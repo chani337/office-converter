@@ -65,7 +65,8 @@ SPECS = {
     'pdf': Spec('pdf', 'PDF로 바꾸기', 'PDF로 바꾸기', '변환할 파일', 'PDF 변환 완료',
                 'PDF 변환 완료/PDF만 모아보기', '.pdf',
                 frozenset({'.hwp', '.hwpx', '.doc', '.docx', '.rtf', '.odt', '.ppt', '.pptx',
-                           '.xls', '.xlsx', '.pdf'})),
+                           '.xls', '.xlsx', '.pdf',
+                           '.jpg', '.jpeg', '.png', '.bmp', '.gif', '.tif', '.tiff'})),
     'hwp': Spec('hwp', '한글로 바꾸기', '한글로 바꾸기', '변환할 PDF', '한글 변환 완료',
                 '한글만 모아보기', '.hwp', frozenset({'.pdf'})),
 }
