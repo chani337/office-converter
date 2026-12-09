@@ -841,6 +841,11 @@ class App:
         self.root.after(200, self.check_watch)
         if self.settings.get('auto_update', True):
             self.root.after(1200, self.start_update_check)
+        if engines.IS_WINDOWS:
+            # 작업표시줄 아이콘: 앱 ID가 붙은 시작 메뉴 바로가기를 만들어 둔다(다음 실행부터 적용).
+            import threading
+            import winshell
+            threading.Thread(target=winshell.ensure_shortcuts, daemon=True).start()
 
     # --- 사이드바
     def _section(self, text):
