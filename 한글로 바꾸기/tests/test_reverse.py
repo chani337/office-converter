@@ -97,6 +97,28 @@ class ReverseTests(unittest.TestCase):
                 self.assertTrue(reverse.process(src,watch,root/'output',engine))
             self.assertTrue(src.exists())
 
+    def test_flat_folder_and_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);watch=root/'input';watch.mkdir();src=watch/'보고서.pdf';shutil.copy2(self.native,src)
+            engine=MagicMock();calls=[0]
+            def save(a,b):
+                calls[0]+=1
+                Path(b).write_bytes(bytes.fromhex('d0cf11e0a1b11ae1')+b'v%d'%calls[0])
+                return {'hancom_version':'MOCK','hwp_text_retention':1.0}
+            engine.convert.side_effect=save
+            flat=root/reverse.FLAT_FOLDER/'보고서.hwp'
+            with patch.object(reverse,'prepare',side_effect=self.fake_prepare):
+                self.assertTrue(reverse.process(src,watch,root/'output',engine))
+                self.assertTrue(flat.read_bytes().endswith(b'v1'))
+                self.assertFalse(reverse.process(src,watch,root/'output',engine))
+                with src.open('ab') as f:f.write(b'\n% changed')
+                self.assertTrue(reverse.process(src,watch,root/'output',engine))
+            self.assertEqual([p.name for p in flat.parent.iterdir()],['보고서.hwp'])
+            self.assertTrue(flat.read_bytes().endswith(b'v2'))
+            events=[json.loads(l) for l in (root/'.events.jsonl').read_text(encoding='utf-8').splitlines()]
+            self.assertEqual([e['event'] for e in events],['start','done','skip','start','done'])
+            self.assertEqual(events[1]['flat'],str(flat))
+
     def test_failed_hwp_keeps_docx_not_completed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);watch=root/'in';watch.mkdir();src=watch/'보고서.pdf';shutil.copy2(self.native,src)

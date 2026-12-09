@@ -6,6 +6,9 @@ from pathlib import Path
 import shutil
 import tempfile
 from prepare import prepare
+from runtime import emit, flat_name, publish_flat
+
+FLAT_FOLDER='한글만 모아보기'
 
 
 def unique(parent,name):
@@ -24,10 +27,23 @@ def process(src,watch,output,engine,dpi=300,mode='auto'):
     parent=output/relative.parent
     parent.mkdir(parents=True,exist_ok=True)
     fingerprint=digest(src)
+    events=output.parent
+    flat_dir=output.parent/FLAT_FOLDER/relative.parent
+    previous_flat=None
+    found=[]
     for folder in parent.iterdir():
-        manifest=folder/'.complete.json'
         try:
+            manifest=folder/'.complete.json'
             data=json.loads(manifest.read_text(encoding='utf-8'))
+            if isinstance(data,dict) and data.get('source')==relative.as_posix():
+                found.append((manifest.stat().st_mtime_ns,manifest,folder,data))
+        except (OSError,ValueError):pass
+    found.sort(key=lambda item:item[0],reverse=True)
+    for _,manifest,folder,data in found:
+        flat=data.get('flat')
+        if previous_flat is None and isinstance(flat,str) and Path(flat).name==flat:
+            previous_flat=flat
+        try:
             if (data['version']==2 and data['source']==relative.as_posix()
                     and data['hash']==fingerprint and data['mode']==mode
                     and data.get('language','kor')==os.environ.get('PDF_OCR_LANGUAGE','kor')
@@ -36,6 +52,20 @@ def process(src,watch,output,engine,dpi=300,mode='auto'):
                     and all(isinstance(name,str) and Path(name).name==name and isinstance(size,int) and size>0 for name,size in data['outputs'].items())
                     and all((folder/name).is_file() and (folder/name).stat().st_size==size
                             for name,size in data['outputs'].items())):
+                hwp=folder/(src.stem+'.hwp')
+                if flat is None:
+                    # 이전 판 결과도 한 번 채워 둔다. 사용자가 지운 사본은 다시 만들지 않는다.
+                    try:
+                        flat=flat_name(flat_dir,src.stem,'.hwp','pdf',previous_flat)
+                        publish_flat(hwp,flat_dir,flat)
+                        data['flat']=flat
+                        manifest.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+                    except OSError as exc:
+                        flat=None
+                        log(f'모아보기 저장 보류: {src.name} — {exc}')
+                flat_path=flat_dir/flat if isinstance(flat,str) else None
+                emit(events,'skip',engine='hwp',source=relative.as_posix(),pages=data.get('pages'),
+                     result=str(hwp),flat=str(flat_path) if flat_path and flat_path.is_file() else None)
                 return False
         except (OSError,ValueError,KeyError,TypeError,AttributeError):pass
     with tempfile.TemporaryDirectory(prefix='.작업-',dir=parent) as temp:
@@ -43,6 +73,7 @@ def process(src,watch,output,engine,dpi=300,mode='auto'):
         copy_snapshot(src,snapshot)
         if digest(snapshot)!=fingerprint:raise RuntimeError('입력 파일이 변경되었습니다. 다시 시도합니다.')
         log('PDF→한글 변환: '+str(relative))
+        emit(events,'start',engine='hwp',source=relative.as_posix())
         docx,report=prepare(snapshot,work,mode,log)
         shutil.copy2(snapshot,work/'원본비교.pdf')
         hwp=work/(src.stem+'.hwp')
@@ -74,9 +105,26 @@ def process(src,watch,output,engine,dpi=300,mode='auto'):
             lines.extend(page['warnings'])
         (work/'확인사항.txt').write_text('\n'.join(lines),encoding='utf-8-sig')
         files={p.name:p.stat().st_size for p in work.iterdir() if p.is_file()}
-        (work/'.complete.json').write_text(json.dumps({'version':2,'source':relative.as_posix(),'hash':fingerprint,
-                    'mode':mode,'language':os.environ.get('PDF_OCR_LANGUAGE','kor'),'outputs':files},ensure_ascii=False),encoding='utf-8')
+        record={'version':2,'source':relative.as_posix(),'hash':fingerprint,'mode':mode,
+                'language':os.environ.get('PDF_OCR_LANGUAGE','kor'),'outputs':files,'pages':len(report['pages'])}
+        flat_path=flat_created=None
+        try:
+            target=flat_name(flat_dir,src.stem,'.hwp','pdf',previous_flat)
+            existed=(flat_dir/target).exists()
+            flat_path=publish_flat(hwp,flat_dir,target)
+            flat_created=None if existed else flat_path
+            record['flat']=target
+        except OSError as exc:
+            # 한글이 이전 사본을 열고 있으면 교체할 수 없다. 다음 확인 때 다시 시도.
+            log(f'모아보기 저장 보류: {src.name} — {exc}')
+        (work/'.complete.json').write_text(json.dumps(record,ensure_ascii=False),encoding='utf-8')
         final=unique(parent,src.name)
-        work.rename(final)
+        try:
+            work.rename(final)
+        except BaseException:
+            if flat_created is not None:flat_created.unlink(missing_ok=True)
+            raise
     log('HWP 저장 완료 (원본 대조 필요): '+str(final))
+    emit(events,'done',engine='hwp',source=relative.as_posix(),pages=len(report['pages']),
+         result=str(final/(src.stem+'.hwp')),flat=str(flat_path) if flat_path else None)
     return True

@@ -9,7 +9,7 @@ import time
 import converter
 import logging
 from logging.handlers import RotatingFileHandler
-from runtime import exclusive_lock, AlreadyRunning
+from runtime import exclusive_lock, AlreadyRunning, emit
 
 BASE = Path(__file__).resolve().parent
 
@@ -149,12 +149,16 @@ def run(watch, output, args):
                     retries[src] = (3, 0)
                     failed.add(src)
                     log(f'변환 중지: {src.name} — {exc}')
+                    emit(output.parent, 'fail', engine='hwp', source=src.relative_to(watch).as_posix(),
+                         error=str(exc), final=True)
                 except Exception as exc:
                     count = retries.get(src, (0, 0))[0] + 1
                     retries[src] = (3 if args.once else count, time.monotonic() + 30)
                     failed.add(src)
                     action = '파일 수정 또는 프로그램 재실행 필요' if args.once or count >= 3 else '30초 후 재시도'
                     log(f'실패 ({count}/3): {src.name} — {exc} / {action}')
+                    emit(output.parent, 'fail', engine='hwp', source=src.relative_to(watch).as_posix(),
+                         error=str(exc), final=args.once or count >= 3)
                     if not args.once and count < 3:
                         pending = True
             for cache in (observations, completed, retries, first_seen):
@@ -163,6 +167,7 @@ def run(watch, output, args):
             failed.intersection_update(live)
             if args.once and not pending:
                 log(f'일괄 처리 종료. 실패 {len(failed)}건. 자세한 내용: 실행기록.log')
+                emit(output.parent, 'batch-end', engine='hwp', failed=len(failed))
                 return 2 if failed else 0
             time.sleep(1 if args.once else 2)
 
@@ -186,6 +191,8 @@ def main():
     watch.mkdir(exist_ok=True)
     output.mkdir(exist_ok=True)
     (BASE / '확인 필요').mkdir(exist_ok=True)
+    from reverse import FLAT_FOLDER
+    (BASE / FLAT_FOLDER).mkdir(exist_ok=True)
     with exclusive_lock(BASE / '.running.lock'):
         if not args.background_worker:
             (BASE / '.stop-request').unlink(missing_ok=True)

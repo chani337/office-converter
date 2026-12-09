@@ -5,23 +5,23 @@ pushd "%~dp0"
 if errorlevel 1 goto folderfail
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
+set "PY="
+rem 상위 폴더 설치.bat이 자동 설치한 Python을 먼저 사용한다.
+if exist "..\.python\python.exe" set "PY=..\.python\python.exe"
+if defined PY goto run
 py -3 -c "import sys; assert sys.version_info >= (3,10)" >nul 2>nul
-if not errorlevel 1 (
-  py -3 -u bootstrap.py --install-only
-  goto finish
-)
+if not errorlevel 1 set "PY=py -3"
+if defined PY goto run
 python -c "import sys; assert sys.version_info >= (3,10)" >nul 2>nul
-if not errorlevel 1 (
-  python -u bootstrap.py --install-only
-  goto finish
-)
-echo Python 3.10 이상이 필요합니다. Python 설치 후 다시 실행하세요.
-echo https://www.python.org/downloads/windows/
-echo 설치 화면에서 Add python.exe to PATH를 선택하세요.
+if not errorlevel 1 set "PY=python"
+if defined PY goto run
+echo Python을 찾지 못했습니다.
+echo 상위 폴더의 설치.bat을 실행하면 Python까지 자동으로 설치됩니다.
 popd
 pause
 exit /b 1
-:finish
+:run
+%PY% -u bootstrap.py --install-only
 set "RESULT=%ERRORLEVEL%"
 popd
 pause

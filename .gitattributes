@@ -4,3 +4,7 @@
 *.vbs -text
 *.dll binary
 *.traineddata binary
+*.pyw text eol=lf
+*.ps1 -text
+*.png binary
+*.ico binary

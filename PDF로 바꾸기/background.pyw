@@ -15,7 +15,7 @@ IS_WORKER = '--worker' in sys.argv
 
 def message(text, error=False, silent=False):
     if not silent:
-        ctypes.windll.user32.MessageBoxW(None, text, 'PDF분할', 0x10 if error else 0x40)
+        ctypes.windll.user32.MessageBoxW(None, text, 'PDF로 바꾸기', 0x10 if error else 0x40)
 
 
 def running():
@@ -59,7 +59,7 @@ def main():
                 shortcut.TargetPath = sys.executable
                 shortcut.Arguments = subprocess.list2cmdline([str(Path(__file__).resolve()), 'start', '--silent'])
                 shortcut.WorkingDirectory = str(BASE)
-                shortcut.Description = 'PDF분할 폴더 자동 감시'
+                shortcut.Description = 'PDF로 바꾸기 폴더 자동 감시'
                 shortcut.WindowStyle = 7
                 shortcut.Save()
                 message('Windows 로그인 시 자동 시작하도록 등록했습니다.\n지금 감시를 시작하려면 백그라운드 시작.vbs를 실행하세요.\n이 폴더를 옮기면 다시 등록해야 합니다.', silent=silent)
