@@ -179,7 +179,7 @@ def main():
     parser.set_defaults(dpi=300)
     parser.add_argument('--ocr', choices=('auto','always'), default='auto', help='자동 판단 또는 전 페이지 OCR')
     parser.add_argument('--timeout', type=int, default=600, help='문서 변환 대기 한도(초)')
-    parser.add_argument('--language', choices=('kor','kor+eng','eng'), default='kor', help='OCR 언어 (기본 한국어 우선)')
+    parser.add_argument('--language', choices=('kor','kor+eng','eng'), default='kor+eng', help='OCR 언어 (기본 한국어+영어)')
     args = parser.parse_args()
     os.environ['PDF_OCR_LANGUAGE'] = args.language
     global OCR_MODE

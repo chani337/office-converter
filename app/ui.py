@@ -765,7 +765,7 @@ class SettingsPage(tk.Frame):
 
 # ---------------------------------------------------------------- 앱
 class App:
-    DEFAULTS = {'pdf_pages': True, 'pdf_jpg': True, 'dpi': 200, 'ocr': 'auto', 'lang': 'kor',
+    DEFAULTS = {'pdf_pages': True, 'pdf_jpg': True, 'dpi': 200, 'ocr': 'auto', 'lang': 'kor+eng',
                 'page': 'pdf', 'auto_update': True, 'skip_version': ''}
 
     def __init__(self):

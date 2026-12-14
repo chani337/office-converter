@@ -16,6 +16,8 @@ import converter
 class ReverseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 한국어 전용 문서 기준 검사. 한영 혼합 기본값(kor+eng)은 OcrQualityTests에서 검사.
+        cls.env=patch.dict('os.environ',{'PDF_OCR_LANGUAGE':'kor'});cls.env.start()
         cls.temp=tempfile.TemporaryDirectory()
         cls.root=Path(cls.temp.name)
         cls.native=cls.root/'일반.pdf';cls.scan=cls.root/'스캔.pdf'
@@ -32,7 +34,8 @@ class ReverseTests(unittest.TestCase):
         cls.docx,cls.report=prepare.prepare(cls.native,cls.root/'native-out',log=lambda _:None)
         cls.ocr_docx,cls.ocr_report=prepare.prepare(cls.scan,cls.root/'ocr-out',log=lambda _:None)
     @classmethod
-    def tearDownClass(cls):cls.temp.cleanup()
+    def tearDownClass(cls):
+        cls.temp.cleanup();cls.env.stop()
 
     def test_native_korean_and_table(self):
         self.assertFalse(self.report['pages'][0]['ocr'])
@@ -146,6 +149,44 @@ class ReverseTests(unittest.TestCase):
                 self.assertFalse(app.XHwpWindows.Item(0).Visible)
                 app.Quit.assert_called_once()
 
+
+
+class OcrQualityTests(unittest.TestCase):
+    def test_fragment_words_dropped(self):
+        words=[('한글',(53,46,82,62),18),('츠',(51,46,62,53),18),('{그',(69,46,84,53),18),('문서',(105,46,136,62),18)]
+        self.assertEqual([w for w,_,_ in prepare.rows(prepare.drop_fragments(words))[0]],['한글','문서'])
+
+    def test_table_wall_splits_segment(self):
+        words=[('항목',(66,166,88,176),12),('금액',(96,166,118,176),12)]
+        self.assertEqual(len(prepare.segments(words)),1)
+        self.assertEqual(len(prepare.segments(words,walls=[(92,150,190)])),2)
+
+    def test_non_ascii_tessdata_path(self):
+        # Tesseract는 '한글로 바꾸기' 같은 비ASCII 경로의 학습 데이터를 열지 못한다.
+        folder=prepare.verify_models()
+        str(folder).encode('ascii')
+        self.assertTrue((folder/'kor.traineddata').is_file())
+
+    def test_spacing_restored_from_gaps(self):
+        def ch(c,x0,x1):return {'c':c,'bbox':(x0,0,x1,10)}
+        raw={'blocks':[{'lines':[{'spans':[{'size':12,'chars':[
+            ch('본',0,9),ch('문',16,23),ch('서',23,32),ch('는',32,41),ch('A',48,54),ch('I',54,57)]}]}]}]}
+        self.assertEqual([w for w,_,_ in prepare.spaced_lines(raw)[0]],['본','문서는','AI'])
+
+    def test_mixed_korean_english_scan(self):
+        with tempfile.TemporaryDirectory() as temp, pymupdf.open() as doc:
+            temp=Path(temp);p=doc.new_page()
+            p.insert_text((50,80),'한국관광공사 TourAPI 장소 정보를 사용합니다.',fontname='korea',fontsize=12)
+            p.insert_text((50,110),'테이블 app_user 컬럼 user_id 설명',fontname='korea',fontsize=12)
+            with pymupdf.open() as raster:
+                q=raster.new_page();q.insert_image(q.rect,pixmap=p.get_pixmap(dpi=200));raster.save(temp/'scan.pdf')
+            with patch.dict('os.environ',{},clear=False) as env:
+                env.pop('PDF_OCR_LANGUAGE',None)
+                docx,report=prepare.prepare(temp/'scan.pdf',temp/'out',log=lambda _:None)
+            self.assertEqual(report['ocr_language'],'kor+eng')
+            text=prepare.docx_text(docx)
+            self.assertIn('TourAPI',prepare.normalized(text))  # 한국어 전용(kor)이면 '100|' 등으로 깨짐
+            self.assertIn('테이블 app_user',text)  # 띄어쓰기 유지, 탭으로 쪼개지지 않음
 
 
 class DocxImportRegressionTests(unittest.TestCase):
