@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from prepare import prepare
+from prepare import prepare, ocr_language
 from runtime import emit, flat_name, publish_flat
 
 FLAT_FOLDER='한글만 모아보기'
@@ -46,7 +46,7 @@ def process(src,watch,output,engine,dpi=300,mode='auto'):
         try:
             if (data['version']==2 and data['source']==relative.as_posix()
                     and data['hash']==fingerprint and data['mode']==mode
-                    and data.get('language','kor')==os.environ.get('PDF_OCR_LANGUAGE','kor')
+                    and data.get('language','kor')==ocr_language()
                     and isinstance(data.get('outputs'),dict)
                     and src.stem+'.hwp' in data['outputs']
                     and all(isinstance(name,str) and Path(name).name==name and isinstance(size,int) and size>0 for name,size in data['outputs'].items())
@@ -106,7 +106,7 @@ def process(src,watch,output,engine,dpi=300,mode='auto'):
         (work/'확인사항.txt').write_text('\n'.join(lines),encoding='utf-8-sig')
         files={p.name:p.stat().st_size for p in work.iterdir() if p.is_file()}
         record={'version':2,'source':relative.as_posix(),'hash':fingerprint,'mode':mode,
-                'language':os.environ.get('PDF_OCR_LANGUAGE','kor'),'outputs':files,'pages':len(report['pages'])}
+                'language':ocr_language(),'outputs':files,'pages':len(report['pages'])}
         flat_path=flat_created=None
         try:
             target=flat_name(flat_dir,src.stem,'.hwp','pdf',previous_flat)

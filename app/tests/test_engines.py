@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engines
 
@@ -33,6 +34,13 @@ class ControllerTests(unittest.TestCase):
         for name in ('split.py', 'converter.py', 'runtime.py'):
             shutil.copy2(ENGINE / name, engine / name)
         self.spec = dataclasses.replace(engines.SPECS['pdf'], root=self.root)
+        # Windows에서는 엔진 폴더에 .venv가 있어야 '설치됨'으로 본다. 임시 폴더에는 없으므로
+        # 테스트를 실행한 Python(필요 패키지가 설치된 환경)으로 엔진을 돌린다.
+        if engines.IS_WINDOWS:
+            patcher = mock.patch.object(type(self.spec), 'python', new_callable=mock.PropertyMock,
+                                        return_value=Path(sys.executable))
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.controller = engines.Controller({'pdf': self.spec})
         self.picked = self.root / '바탕화면'
 

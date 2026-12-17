@@ -14,6 +14,18 @@ from engines import SPECS, Controller
 
 APP = Path(__file__).resolve().parent
 SETTINGS = APP / 'settings.json'
+SETTINGS_VERSION = 2
+
+
+def migrate_settings(saved):
+    """예전 설정 파일을 현재 형식으로 바꾼다. 예전 판은 기본값까지 모두 저장해서, 직접 고른 값과
+    예전 기본값(OCR 'kor')을 구분할 수 없다. 버전 표시가 없는 파일의 'kor'는 새 기본값
+    'kor+eng'로 한 번만 바꾼다(한국어 전용 OCR은 영문 약어·제품명을 깨뜨린다)."""
+    saved = dict(saved) if isinstance(saved, dict) else {}
+    if saved.get('settings_version', 1) < 2 and saved.get('lang') == 'kor':
+        saved['lang'] = 'kor+eng'
+    saved['settings_version'] = SETTINGS_VERSION
+    return saved
 
 # ---------------------------------------------------------------- 디자인 토큰
 BG = '#F6F7F9'
@@ -765,8 +777,8 @@ class SettingsPage(tk.Frame):
 
 # ---------------------------------------------------------------- 앱
 class App:
-    DEFAULTS = {'pdf_pages': True, 'pdf_jpg': True, 'dpi': 200, 'ocr': 'auto', 'lang': 'kor',
-                'page': 'pdf', 'auto_update': True, 'skip_version': ''}
+    DEFAULTS = {'pdf_pages': True, 'pdf_jpg': True, 'dpi': 200, 'ocr': 'auto', 'lang': 'kor+eng',
+                'page': 'pdf', 'auto_update': True, 'skip_version': '', 'settings_version': SETTINGS_VERSION}
 
     def __init__(self):
         global T
@@ -787,7 +799,10 @@ class App:
         self._set_icon()
         self.settings = dict(self.DEFAULTS)
         try:
-            self.settings.update(json.loads(SETTINGS.read_text(encoding='utf-8')))
+            saved = json.loads(SETTINGS.read_text(encoding='utf-8'))
+            self.settings.update(migrate_settings(saved))
+            if saved != self.settings:
+                self.save_settings()
         except (OSError, ValueError):
             pass
         self.controller = Controller()

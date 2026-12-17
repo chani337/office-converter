@@ -27,11 +27,25 @@ FLAT_FOLDER = 'PDF만 모아보기'
 EXTRA_OUTPUTS = ('pages', 'jpg')  # 페이지별 PDF, 페이지별 JPG. 전체 PDF는 항상 만든다.
 
 
+def open_pdf(path):
+    """PDF를 연다. 깨진 PDF는 MuPDF가 예외 안에 파일 핸들을 쥔 채로 실패해, 예외가 전파되는 동안
+    Windows에서 임시 폴더를 지우지 못한다(WinError 32, '.작업-' 폴더가 남고 원래 오류도 가려짐).
+    예외를 놓아 핸들을 닫은 뒤 원래 내용을 담은 ValueError로 다시 알린다."""
+    import gc
+    import pymupdf
+    try:
+        return pymupdf.open(path)
+    except Exception as exc:
+        message = str(exc)
+    gc.collect()
+    raise ValueError('손상되었거나 PDF가 아닌 파일입니다. ' + message)
+
+
 def render(pdf, folder, stem, dpi=200, pdf_folder=None):
     """페이지별 JPG(folder)와 페이지별 PDF(pdf_folder). None인 출력은 만들지 않는다."""
     import pymupdf
     names = []
-    with pymupdf.open(pdf) as doc:
+    with open_pdf(pdf) as doc:
         if not doc.is_pdf or doc.needs_pass or not len(doc):
             raise ValueError('암호가 있거나 페이지가 없는 PDF입니다.')
         for number, page in enumerate(doc, 1):
