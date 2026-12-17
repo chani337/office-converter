@@ -161,6 +161,16 @@ class OcrQualityTests(unittest.TestCase):
         self.assertEqual(len(prepare.segments(words)),1)
         self.assertEqual(len(prepare.segments(words,walls=[(92,150,190)])),2)
 
+    def test_broken_pdf_leaves_no_work_folder(self):
+        # 깨진 PDF에서 MuPDF가 파일을 쥔 채 실패하면 Windows에서 '.작업-' 폴더가 남고
+        # 'WinError 32'가 원래 오류를 가렸다.
+        with tempfile.TemporaryDirectory() as temp:
+            temp=Path(temp);watch=temp/'in';out=temp/'out';watch.mkdir();out.mkdir()
+            src=watch/'깨짐.pdf';src.write_bytes(b'%PDF-1.4 broken')
+            with self.assertRaises(ValueError):
+                reverse.process(src,watch,out,engine=None)
+            self.assertFalse(list(out.rglob('.작업-*')))
+
     def test_non_ascii_tessdata_path(self):
         # Tesseract는 '한글로 바꾸기' 같은 비ASCII 경로의 학습 데이터를 열지 못한다.
         folder=prepare.verify_models()

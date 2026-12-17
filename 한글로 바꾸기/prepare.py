@@ -77,6 +77,19 @@ def verify_models():
     return _ascii_tessdata(folder, manifest)
 
 
+def open_pdf(path):
+    """PDF를 연다. 깨진 PDF는 MuPDF가 예외 안에 파일 핸들을 쥔 채로 실패해, 예외가 전파되는 동안
+    Windows에서 임시 폴더를 지우지 못한다(WinError 32, '.작업-' 폴더가 남고 원래 오류도 가려짐).
+    예외를 놓아 핸들을 닫은 뒤 원래 내용을 담은 ValueError로 다시 알린다."""
+    import gc
+    try:
+        return pymupdf.open(path)
+    except Exception as exc:
+        message = str(exc)
+    gc.collect()
+    raise ValueError('암호가 있거나 읽을 수 없는 PDF입니다. ' + message)
+
+
 def needs_ocr(page, mode):
     if mode == 'always':
         return True
@@ -288,7 +301,7 @@ def prepare(pdf, output, mode='auto', log=print):
     report = {'pages': [], 'warnings': [], 'ocr_mode': mode, 'ocr_language':ocr_language()}
     expected = []
     tessdata = None
-    with pymupdf.open(pdf) as source, pymupdf.open() as target:
+    with open_pdf(pdf) as source, pymupdf.open() as target:
         if not source.is_pdf or source.needs_pass or not len(source):
             raise ValueError('암호가 있거나 읽을 수 없는 PDF입니다.')
         for i, page in enumerate(source):
