@@ -55,6 +55,17 @@ class ReverseTests(unittest.TestCase):
         self.assertTrue(Document(self.ocr_docx).tables)
         self.assertTrue(self.ocr_report['warnings'])
 
+    def test_ocr_font_size_matches_original(self):
+        # 글자 크기를 잉크 폭으로 추정해 원본보다 약 14% 작게 나왔다(11pt → 9.5pt).
+        import re,zipfile
+        xml=zipfile.ZipFile(self.ocr_docx).read('word/document.xml').decode('utf-8')
+        sizes=[]
+        for run in re.findall(r'<w:r>.*?</w:r>',xml,re.S):
+            size=re.search(r'<w:sz w:val="(\d+)"',run)
+            if '수정할' in re.sub(r'<[^>]+>','',run) and size:sizes.append(int(size.group(1))/2)
+        self.assertTrue(sizes)
+        self.assertLessEqual(abs(sizes[0]-12),1,sizes)  # 원본 본문 12pt
+
     def test_mixed_pdf(self):
         mixed=self.root/'mixed.pdf'
         with pymupdf.open() as d:
@@ -154,12 +165,57 @@ class ReverseTests(unittest.TestCase):
 class OcrQualityTests(unittest.TestCase):
     def test_fragment_words_dropped(self):
         words=[('한글',(53,46,82,62),18),('츠',(51,46,62,53),18),('{그',(69,46,84,53),18),('문서',(105,46,136,62),18)]
-        self.assertEqual([w for w,_,_ in prepare.rows(prepare.drop_fragments(words))[0]],['한글','문서'])
+        self.assertEqual([w for w,_,_ in prepare.rows([prepare.drop_fragments(words)])[0]],['한글','문서'])
+
+    def test_duplicate_reads_and_stacked_lines(self):
+        # 같은 글자를 두 번 읽은 줄('매일')은 한 번만, 위아래로 쌓인 다른 줄은 섞지 않는다.
+        main=[('[장소',(383,619,406,629),8),('매일',(445,619,464,629),8),('05:30',(471,619,497,629),8)]
+        again=[('시]',(428,620,440,629),7),('매일',(446,620,464,629),7)]
+        lower=[('동기화',(383,633,410,643),8),('기록',(415,633,433,643),8)]
+        result=[[w for w,_,_ in row] for row in prepare.rows([again,lower,main])]
+        self.assertEqual(result,[['[장소','시]','매일','05:30'],['동기화','기록']])
+
+    def test_ink_band_picks_own_line(self):
+        import numpy as np
+        ink=np.zeros((100,50),dtype=bool);ink[20:30,5:45]=True;ink[34:36,5:45]=True;ink[60:70,5:45]=True
+        # 상자가 아래 줄까지 부풀어도(15~75) 가장 진한 띠(20~36, 자모 틈 포함)만 고른다.
+        top,bottom=prepare.ink_band(ink,(0,15,50,75),1,20)
+        self.assertEqual((top,bottom),(20,36))
 
     def test_table_wall_splits_segment(self):
         words=[('항목',(66,166,88,176),12),('금액',(96,166,118,176),12)]
         self.assertEqual(len(prepare.segments(words)),1)
         self.assertEqual(len(prepare.segments(words,walls=[(92,150,190)])),2)
+
+    def test_size_outlier_with_body_height_snaps_to_body(self):
+        # OCR이 글자마다 띄어 읽은 줄은 글자 폭이 좁게 잡혀 6pt대로 작아졌다(높이는 본문과 같음).
+        body=[('본문 글자 줄 %d'%i,(0,i*20,150,i*20+11),9.2) for i in range(5)]
+        pieces=body+[('조 건( 출 발 지',(0,120,70,131.3),6.2),('1. 제목',(0,150,80,164.4),14.1)]
+        sizes=[round(size,1) for _,_,size in prepare.fitted_sizes(pieces)]
+        self.assertEqual(sizes[5],sizes[0])  # 높이가 본문과 같으면 본문 크기
+        self.assertGreater(sizes[6],12)      # 높이도 큰 제목은 그대로
+
+    def test_cell_text_never_overflows_room(self):
+        # 본문 비율로 통일하다 칸 폭을 넘치면 pdf2docx가 넘친 글자('휴무의')를 버렸다.
+        font=pymupdf.Font('korea')
+        body=[('가나다라 마바',(0,i*20,200,i*20+11),9) for i in range(5)]
+        long='공 개 좌 표 운 영 시 간 휴무의'
+        pieces=body+[(long,(0,120,100,131),9)]
+        room=font.text_length(long,fontsize=9)*0.95
+        rooms=[0]*5+[room]
+        _,_,size=prepare.fitted_sizes(pieces,rooms=rooms)[5]
+        self.assertLessEqual(font.text_length(long,fontsize=size),room+0.01)
+
+    def test_ocr_font_space_matches_hwp_and_falls_back(self):
+        font=prepare.ocr_font()
+        if font.name.startswith('Dotum'):
+            self.assertEqual(font.glyph_advance(32),0.5)  # 한글이 그리는 돋움 공백 폭
+        with tempfile.TemporaryDirectory() as temp,patch.dict('os.environ',{'WINDIR':temp}):
+            prepare.ocr_font.cache_clear()
+            try:
+                self.assertEqual(prepare.ocr_font().name,pymupdf.Font('korea').name)
+            finally:
+                prepare.ocr_font.cache_clear()
 
     def test_broken_pdf_leaves_no_work_folder(self):
         # 깨진 PDF에서 MuPDF가 파일을 쥔 채 실패하면 Windows에서 '.작업-' 폴더가 남고
@@ -183,6 +239,17 @@ class OcrQualityTests(unittest.TestCase):
             ch('본',0,9),ch('문',16,23),ch('서',23,32),ch('는',32,41),ch('A',48,54),ch('I',54,57)]}]}]}]}
         self.assertEqual([w for w,_,_ in prepare.spaced_lines(raw)[0]],['본','문서는','AI'])
 
+    def test_spacing_with_ink_tight_boxes(self):
+        # 실제 스캔 측정값. 글자 상자가 잉크에 딱 맞으면 한글 폭(약 7pt)의 절반을 기준으로 삼아
+        # 글자 사이 간격(약 4~5pt)까지 띄어쓰기로 보고 '원 문 을 날 짜 별 로'처럼 나눴다.
+        glyphs=[('원',8.6,5.5),('문',6.2,5.5),('을',5.5,8.9),('날',7.6,4.1),('짜',7.0,4.8),('별',5.3,5.5),
+                ('로',6.2,7.0),('계',10.5,0),('산',10.5,0),('할',10.5,6.8),('수',9.8,0)]
+        chars,x=[],0
+        for c,width,gap in glyphs:
+            chars.append({'c':c,'bbox':(x,0,x+width,12)});x+=width+gap
+        raw={'blocks':[{'lines':[{'spans':[{'size':12,'chars':chars}]}]}]}
+        self.assertEqual([w for w,_,_ in prepare.spaced_lines(raw)[0]],['원문을','날짜별로','계산할','수'])
+
     def test_mixed_korean_english_scan(self):
         with tempfile.TemporaryDirectory() as temp, pymupdf.open() as doc:
             temp=Path(temp);p=doc.new_page()
@@ -197,6 +264,23 @@ class OcrQualityTests(unittest.TestCase):
             text=prepare.docx_text(docx)
             self.assertIn('TourAPI',prepare.normalized(text))  # 한국어 전용(kor)이면 '100|' 등으로 깨짐
             self.assertIn('테이블 app_user',text)  # 띄어쓰기 유지, 탭으로 쪼개지지 않음
+
+    def test_inserted_text_width_matches_plan(self):
+        # 내장 'korea' 글꼴은 영문·숫자·공백까지 1em 고정폭으로 들어가 계획한 폭의 2배 가까이 되었다.
+        # 표 칸을 넘친 글자는 pdf2docx가 버리고, 영문 열은 오른쪽 정렬로 잡혔다.
+        with pymupdf.open() as doc, pymupdf.open() as raster, pymupdf.open() as target:
+            p=doc.new_page()
+            p.insert_text((50,80),'place_embedding 1024 app_user',fontname='helv',fontsize=12)
+            q=raster.new_page();q.insert_image(q.rect,pixmap=p.get_pixmap(dpi=200))
+            prepare.ocr_page(q,target,prepare.verify_models(),[])
+            font=prepare.ocr_font();spans=[]
+            for block in target[0].get_text('dict')['blocks']:
+                for line in block.get('lines',[]):
+                    spans+=[s for s in line['spans'] if s['text'].strip()]
+            self.assertTrue(spans)
+            for s in spans:
+                planned=font.text_length(s['text'],fontsize=s['size'])
+                self.assertAlmostEqual(s['bbox'][2]-s['bbox'][0],planned,delta=planned*0.05)
 
 
 class DocxImportRegressionTests(unittest.TestCase):

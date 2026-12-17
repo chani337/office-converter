@@ -71,7 +71,9 @@ def normalize_docx(path):
     aliases = {'MalgunGothic': '맑은 고딕', 'MalgunGothicBold': '맑은 고딕',
                'Batang': '바탕', 'Gulim': '굴림', 'Dotum': '돋움',
                'Gungsuh': '궁서', 'Gothic': '맑은 고딕',
-               'GlyphLessFont': '맑은 고딕', 'Heiti': '맑은 고딕'}
+               'GlyphLessFont': '맑은 고딕', 'Heiti': '맑은 고딕',
+               # 돋움이 없는 환경에서 OCR 글자를 넣는 글꼴. 돋움 환경과 같은 이름으로 둔다.
+               'Droid Sans Fallback': '돋움', 'DroidSansFallback': '돋움'}
     # Keep original families; map only known PDF/PostScript aliases.
     for fonts in doc.element.xpath('.//w:rFonts'):
         for attr in ('ascii', 'hAnsi', 'eastAsia', 'cs'):
