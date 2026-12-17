@@ -4,6 +4,9 @@ Windows 작업표시줄은 창 아이콘보다 '앱 ID(AppUserModelID)'를 먼�
 붙은 시작 메뉴 바로가기가 있어야 그 바로가기의 아이콘(icon.ico)을 쓰고, 없으면 실행
 파일(pythonw.exe)의 파이썬 아이콘을 쓴다. 그래서 켤 때마다 시작 메뉴 바로가기를 만들거나
 고치고, 바탕화면 바로가기가 있으면 같은 앱 ID를 붙인다. Windows 외에서는 아무것도 하지 않는다.
+
+Microsoft Store에서 받은 파이썬은 패키지 앱이라 위 방법으로도 파이썬 아이콘이 남는다.
+그래서 창 자체에도 앱 ID를 붙인다(tag_window).
 """
 import os
 from pathlib import Path
@@ -51,14 +54,38 @@ def _write_shortcut(path, target, arguments, workdir, icon):
     link.SetIconLocation(str(icon), 0)
     link.SetDescription(DESCRIPTION)
     store = link.QueryInterface(propsys.IID_IPropertyStore)
-    try:
-        value = propsys.PROPVARIANTType(APP_ID, pythoncom.VT_LPWSTR)
-    except Exception:
-        value = propsys.PROPVARIANTType(APP_ID)
-    store.SetValue(pscon.PKEY_AppUserModel_ID, value)
+    store.SetValue(pscon.PKEY_AppUserModel_ID, _app_id_value())
     store.Commit()
     path.parent.mkdir(parents=True, exist_ok=True)
     link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(path), 0)
+
+
+def _app_id_value():
+    import pythoncom
+    from win32com.propsys import propsys
+    try:
+        return propsys.PROPVARIANTType(APP_ID, pythoncom.VT_LPWSTR)
+    except Exception:
+        return propsys.PROPVARIANTType(APP_ID)
+
+
+def tag_window(hwnd):
+    """창(hwnd)에 앱 ID를 붙여 작업표시줄이 창 아이콘을 쓰게 한다. 실패해도 프로그램은 그대로 쓴다.
+
+    Store 파이썬으로 실행하면 프로세스가 파이썬 패키지 소속이 되어, 프로세스 앱 ID와 창 아이콘을
+    지정해도 작업표시줄은 패키지의 파이썬 아이콘을 쓴다. 창에 붙인 앱 ID는 이보다 우선한다.
+    """
+    if os.name != 'nt':
+        return False
+    try:
+        from win32com.propsys import propsys, pscon
+        store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
+        store.SetValue(pscon.PKEY_AppUserModel_ID, _app_id_value())
+        store.Commit()
+        return True
+    except Exception:
+        _log('창에 앱 ID를 붙이지 못했습니다.\n' + traceback.format_exc())
+        return False
 
 
 def ensure_shortcuts():
