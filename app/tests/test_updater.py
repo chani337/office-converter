@@ -148,6 +148,86 @@ class StageApplyTests(unittest.TestCase):
                 updater.apply(staged, version='v1.2.0')
             self.assertEqual((install / 'app' / 'version.txt').read_text().strip(), '1.2.0')
 
+    def _install_and_staged(self, tmp):
+        install = tmp / 'install'
+        (install / 'app' / 'fonts').mkdir(parents=True)
+        (install / 'app' / 'ui.py').write_text('# old ui\n')
+        (install / 'app' / 'fonts' / 'Font.ttf').write_bytes(b'same font')
+        zp = tmp / 'r.zip'
+        self._make_release_zip(zp)
+        with zipfile.ZipFile(zp, 'a') as z:
+            z.writestr('chani337-office-converter-abc123/app/fonts/Font.ttf', b'same font')
+        return install, updater.stage(zp, tmp / 'out')
+
+    def test_merge_skips_identical_files(self):
+        # 앱이 화면 글꼴을 쓰는 동안 Windows가 글꼴 파일을 잠근다. 바뀌지 않은 파일까지 덮어쓰다
+        # WinError 32로 실패하고 버전이 그대로 남아 업데이트 안내가 끝없이 반복되었다.
+        with tempfile.TemporaryDirectory() as tmp:
+            install, staged = self._install_and_staged(Path(tmp))
+            copied = []
+            real = updater.shutil.copy2
+            with patch.object(updater.shutil, 'copy2', side_effect=lambda a, b: (copied.append(Path(b).name), real(a, b))):
+                updater.merge_over(staged, install)
+            self.assertNotIn('Font.ttf', copied)
+            self.assertIn('ui.py', copied)
+
+    def test_merge_refuses_locked_file_without_partial_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install, staged = self._install_and_staged(Path(tmp))
+            (install / '설치.bat').write_text('@echo old\n')
+            with patch.object(updater, '_locked', side_effect=lambda p: p.name == '설치.bat'):
+                with self.assertRaises(RuntimeError) as caught:
+                    updater.merge_over(staged, install, wait=0)
+            self.assertIn('설치.bat', str(caught.exception))
+            self.assertIn('문서변환기 창을 모두 닫고', str(caught.exception))
+            self.assertEqual((install / 'app' / 'ui.py').read_text(), '# old ui\n')  # 일부만 바뀌지 않음
+
+    def test_merge_waits_until_lock_released(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install, staged = self._install_and_staged(Path(tmp))
+            answers = iter([True, False])
+            with patch.object(updater, '_locked', side_effect=lambda p: p.name == 'ui.py' and next(answers)), \
+                 patch.object(updater.time, 'sleep'):
+                updater.merge_over(staged, install, wait=5)
+            self.assertEqual((install / 'app' / 'ui.py').read_text(), '# new ui\n')
+
+    @unittest.skipUnless(updater.IS_WINDOWS, 'Windows 파일 공유 잠금')
+    def test_locked_detects_file_held_without_write_sharing(self):
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'Font.ttf'; path.write_bytes(b'font')
+            self.assertFalse(updater._locked(path))
+            # 글꼴을 불러온 Windows처럼 읽기 공유만 허용하고 연다(GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING).
+            handle = kernel32.CreateFileW(str(path), 0x80000000, 1, None, 3, 0, None)
+            self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+            try:
+                self.assertTrue(updater._locked(path))
+            finally:
+                kernel32.CloseHandle(handle)
+            self.assertFalse(updater._locked(path))
+
+    def test_run_update_failure_keeps_files_and_tells_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            install, staged = self._install_and_staged(tmp)
+            runner = tmp / 'runner'; runner.mkdir()
+            args = updater.argparse.Namespace(pid=0, staged=str(staged), root=str(install),
+                                              version='v2.0.0', no_relaunch=True)
+            with patch.object(updater, '__file__', str(runner / 'apply.py')), \
+                 patch.object(updater, '_locked', side_effect=lambda p: p.name == 'ui.py'), \
+                 patch.object(updater, 'WAIT_FOR_FILES', 0), \
+                 patch.object(updater.time, 'sleep'), \
+                 patch.object(updater, '_tell_user') as tell:
+                self.assertEqual(updater._run_update(args), 1)
+            self.assertIn('ui.py', tell.call_args[0][0])
+            self.assertFalse((install / 'app' / 'version.txt').exists())  # 실패하면 버전을 올리지 않는다
+            self.assertIn('업데이트 적용 실패', (install / 'app' / '업데이트기록.log').read_text(encoding='utf-8'))
+
     def test_stamp_version_ignores_blank(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); (root / 'app').mkdir()

@@ -7,6 +7,7 @@
      프로그램 파일만 덮어쓰고(사용자 데이터·설정·.venv는 보존) 다시 실행한다.
 """
 import argparse
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,8 @@ UA = 'office-converter-updater'
 # 덮어쓰기를 해도 사용자 파일이 지워지지 않지만, 설정·기록은 명시적으로 건너뛴다.
 SKIP_NAMES = {'.git', 'settings.json', '.events.jsonl', '.events.jsonl.old',
               '.running.lock', '.launcher.lock', '.control.lock', '.stop-request'}
+# 덮어쓸 파일을 다른 프로그램(대개 함께 열려 있던 다른 문서변환기 창)이 놓기를 기다리는 시간(초).
+WAIT_FOR_FILES = 20
 
 
 def current_version():
@@ -135,21 +138,64 @@ def stage(zip_path, work):
     return _program_root(Path(work))
 
 
-def merge_over(staged, root):
-    """staged의 파일을 root 위에 덮어쓴다. 아무것도 지우지 않아 사용자 데이터는 보존된다."""
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
+def _locked(path):
+    """덮어쓸 수 없는 상태면 True. 앱이 불러온 화면 글꼴처럼 Windows가 쓰기 공유 없이 연 파일은 열리지 않는다."""
+    try:
+        with open(path, 'r+b'):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _changes(staged, root):
+    """덮어쓸 (원본, 대상) 목록. 사용자 파일·로그·바이트코드와 내용이 같은 파일은 뺀다."""
     for item in Path(staged).iterdir():
         if item.name in SKIP_NAMES:
             continue
-        target = root / item.name
+        target = Path(root) / item.name
         if item.is_dir():
-            merge_over(item, target)
+            yield from _changes(item, target)
         elif item.name.endswith('.log') or item.name.endswith('.pyc'):
             continue
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, target)
+        elif not (target.is_file() and filecmp.cmp(item, target, shallow=False)):
+            yield item, target
+
+
+def merge_over(staged, root, wait=None):
+    """staged의 파일을 root 위에 덮어쓴다. 아무것도 지우지 않아 사용자 데이터는 보존된다.
+
+    바뀐 파일만 쓴다. 쓸 파일을 다른 프로그램이 쓰고 있으면 wait초(기본 WAIT_FOR_FILES)까지 기다리고,
+    그래도 안 풀리면 아무것도 쓰지 않고 실패한다. 중간에 멈춰 일부만 바뀐 설치가 되지 않게 한다.
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    copies = list(_changes(Path(staged), root))
+    deadline = time.time() + (WAIT_FOR_FILES if wait is None else wait)
+    while True:
+        busy = [target for _, target in copies if _locked(target)]
+        if not busy:
+            break
+        if time.time() >= deadline:
+            raise RuntimeError(f"다른 프로그램이 '{busy[0].relative_to(root)}' 파일을 쓰고 있어 업데이트하지 않았어요. "
+                               '문서변환기 창을 모두 닫고 다시 업데이트하세요.')
+        time.sleep(0.5)
+    for source, target in copies:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+
+
+def _tell_user(message):
+    """적용기는 창 없는 프로세스라, 실패를 알리지 않으면 다음 실행 때 같은 업데이트 안내만 다시 뜬다."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        # 경고 아이콘 · 앞으로 가져오기 · 맨 위
+        ctypes.windll.user32.MessageBoxW(None, message, '문서변환기 업데이트', 0x30 | 0x10000 | 0x40000)
+    except Exception:
+        pass
 
 
 def _alive(pid):
@@ -219,12 +265,15 @@ def _run_update(args):
         message = time.strftime('%Y-%m-%d %H:%M:%S ') + '업데이트 적용 완료'
     except Exception as exc:
         ok = False
-        message = time.strftime('%Y-%m-%d %H:%M:%S ') + '업데이트 적용 실패: ' + str(exc)
+        reason = str(exc)
+        message = time.strftime('%Y-%m-%d %H:%M:%S ') + '업데이트 적용 실패: ' + reason
     try:
         with log.open('a', encoding='utf-8') as stream:
             stream.write(message + '\n')
     except OSError:
         pass
+    if not ok:
+        _tell_user('업데이트를 적용하지 못했어요. 프로그램은 이전 버전 그대로예요.\n\n' + reason)
     shutil.rmtree(Path(args.staged).parent, ignore_errors=True)
     if ok and not args.no_relaunch:
         pythonw = _venv_pythonw(args.root)
