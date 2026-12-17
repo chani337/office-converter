@@ -823,7 +823,12 @@ class App:
 
         brand = tk.Frame(self.sidebar, bg=SURFACE, padx=T.px(20), pady=T.px(22))
         brand.pack(fill='x')
-        logo = tk.Label(brand, text='문', font=T.font(15, 'bold'), bg=ACCENT, fg='#FFFFFF', width=2)
+        # 바로가기·작업표시줄 아이콘(icon.png)과 같은 모양. 그림을 줄이면 글자가 뭉개져 직접 그린다.
+        size = T.px(28)
+        self._logo_font = tkfont.Font(self.root, family=T.family, size=-T.px(11), weight='bold')
+        logo = tk.Canvas(brand, width=size, height=size, bg=SURFACE, highlightthickness=0)
+        logo.create_polygon(round_points(0, 0, size, size, T.px(7)), smooth=True, fill=ACCENT, outline='')
+        logo.create_text(size / 2, size / 2, text='PDF', font=self._logo_font, fill='#FFFFFF')
         logo.pack(side='left')
         label(brand, '  문서변환기', 16, 'bold').pack(side='left')
 
@@ -1211,7 +1216,7 @@ class App:
 
         Windows 작업표시줄은 창의 '큰 아이콘'을 쓰는데 Tk가 이를 확실히 바꿔 주지 않아
         파이썬 아이콘이 남는다. 그래서 Tk 설정과 별도로, 창이 뜬 뒤 Windows에 큰·작은
-        아이콘을 직접 지정한다(WM_SETICON).
+        아이콘을 직접 지정한다(WM_SETICON). Store 파이썬은 이것만으로 안 돼 창에 앱 ID도 붙인다.
         """
         ico, png = APP / 'icon.ico', APP / 'icon.png'
         if png.is_file():
@@ -1222,9 +1227,15 @@ class App:
                 pass
         if engines.IS_WINDOWS and ico.is_file():
             # Tk의 iconbitmap은 PNG가 섞인 .ico를 못 읽어 쓰지 않는다. Windows가 직접 읽게 한다.
+            # 최상위 창은 창이 처음 화면에 나올 때 생긴다. 화면 구성이 오래 걸리면 시간 예약(after)이
+            # 그보다 먼저 돌아 지정이 빠지므로, 창이 나온 때(<Map>) 지정하고 Tk가 되돌릴 때를 대비해 한 번 더 한다.
             self._win_icons = []
-            self.root.after_idle(lambda: self._set_win_icon(ico))
-            self.root.after(500, lambda: self._set_win_icon(ico))
+
+            def on_map(event):
+                if event.widget is self.root and not self._win_icons:
+                    self._set_win_icon(ico)
+                    self.root.after(500, lambda: self._set_win_icon(ico))
+            self.root.bind('<Map>', on_map, add='+')
 
     def _set_win_icon(self, ico):
         try:
@@ -1239,7 +1250,11 @@ class App:
             user32.SendMessageW.restype = ctypes.c_ssize_t
             user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
             frame = self.root.winfo_id()
-            hwnd = user32.GetParent(frame) or frame   # Tk 창을 감싼 실제 최상위 창
+            wrapper = user32.GetParent(frame)   # Tk 창을 감싼 실제 최상위 창. 창이 처음 그려진 뒤에 생긴다.
+            hwnd = wrapper or frame
+            if wrapper:
+                import winshell
+                winshell.tag_window(wrapper)
             for which, metric in ((1, 11), (0, 49)):  # ICON_BIG/SM_CXICON, ICON_SMALL/SM_CXSMICON
                 size = user32.GetSystemMetrics(metric) or (32 if which else 16)
                 handle = user32.LoadImageW(None, str(ico), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
